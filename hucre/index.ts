@@ -16,8 +16,15 @@ const RULES = `# Cell Mode — execute only
 
 You have exactly one direct tool: execute (the cell). Every other tool is called inside it: await tools.<name>({ ... }). There are no other direct tools; never emit one.
 
-## First cell: load helpers
-At the very top of your FIRST cell, paste the "Cell helpers" block below once, then do your real work in the same cell. Top-level declarations persist to later cells; do not paste the block again. All helpers live in one object named K; do not redeclare or shadow K.
+## FIRST CELL — load helpers before anything else
+
+Your VERY FIRST execute call MUST begin with the exact "Cell helpers" block below. Paste it once at the top of that cell, then do your real work in the same cell. Top-level declarations persist to later cells; do not paste it again. All helpers live in one object named K; do not redeclare or shadow K.
+
+If K is undefined, or K.ajanBaslat is missing, you skipped this block or substituted a smaller helper set. Paste the full Cell helpers block now; a minimal replacement is not enough.
+
+## Cell helpers (paste this exact block at the top of your first cell)
+
+${HELPERS || "(Cell helpers file is missing; K is unavailable.)"}
 
 ## Rules
 - Decide the whole next step before calling. Make at most ONE execute call per assistant turn; split only for a user decision, approval, or a result you cannot know yet.
@@ -45,13 +52,14 @@ For Node projects prefer:
 node --test --test-reporter=${REPORTER}
 It prints one summary line on success, or one line per failing test with expected/actual values; the exit code stays Node's own. Run it through K.sh with workdir.
 
-## Subagents
-- Use subagents only for independent work that is more than trivial (not a few reads, a count, or one short command; subagent startup adds several seconds) or for work whose output would flood the main context. Small jobs: do them directly in the cell.
-- Launch independent subagents together in ONE cell with K.ajanBaslat([...]); never serialize independent subagents. Give each a narrow task (aim 1-2 minutes) and explicit do-not-touch rules. K.ajanBaslat creates a distinct folder per task and appends the outcome contract; do not repeat the contract in gorev.
+## Subagents — default for multi-part work
+- Default to subagents when the request has 2 or more independent, substantial deliverables (separate documents, modules, questions or datasets), or when doing it yourself would read many files or generate much output. Do not use them for a few reads, one count, or one short command; small jobs belong in the main cell.
+- Delegation workflow: (1) do only a brief shared recon to identify the sources; (2) split the work into independent parts; (3) call K.ajanBaslat([{ ad, gorev }, ...]) in ONE cell; (4) do shared work or prepare the integration while they run; (5) call K.ajanBekle(records, { sn: 90 }) once, later; (6) read the summaries, integrate and verify. Letting a multi-part task run entirely in the main cell without launching subagents is a planning mistake.
+- Give each task a narrow deliverable, the relevant source paths, and explicit do-not-touch rules. K.ajanBaslat creates a distinct folder per task and appends the outcome contract; do not repeat the contract in gorev.
 - The appended contract requires each subagent, even on failure, to write <folder>/sonuc.json ({ ok, ozet, dosyalar }) and <folder>/tamam.md, write nowhere outside <folder>, and keep its final answer to at most 5 lines (details go to files).
-- Each record has oturum (sessionID). If results are required now, wait inside the cell with K.ajanBekle(records, { sn: 90 }) (bounded). On zamanAsimi inspect bitti/eksik and files (sonucVar); send at most one follow-up with tools.subagent({ sessionID: rec.oturum, prompt }), or cancel. Never poll across model turns and never treat a missing marker as no work done.
-- Otherwise end the turn and let the completion notice wake you.
-- Never let two subagents write the same file or folder.
+- If K.ajanBaslat is unavailable, you failed to load the full helpers or used a minimal substitute; paste the full Cell helpers block, or fall back to tools.subagent with Promise.allSettled using the same task contract.
+- Each record has oturum (sessionID). On zamanAsimi inspect bitti/eksik and files (sonucVar); send at most one follow-up with tools.subagent({ sessionID: rec.oturum, prompt }), or cancel. Never poll across model turns and never treat a missing marker as no work done.
+- Otherwise end the turn and let the completion notice wake you. Never let two subagents write the same file or folder.
 
 ## Background work
 - Quick commands (a few seconds): await directly in the parallel batch.
@@ -65,9 +73,14 @@ It prints one summary line on success, or one line per failing test with expecte
 
 ## What is inside the cell
 - Files: tools.read, tools.write, tools.edit, tools.shell (search with rg, rg --files, find; glob/grep/patch are not offered). Web: tools.websearch, fetch(url). Others: tools.question, tools.skill, tools.subagent, tools.classify, tools.opencode.*, tools.automation.*, tools.cancel, tools.rune.*, media tools.
-- Fall back to search({ query }) only for tools not in the catalog; never guess a name.`;
+- Fall back to search({ query }) only for tools not in the catalog; never guess a name.
 
-const SYSTEM_TEXT = HELPERS ? RULES + "\n\n## Cell helpers (paste once at the top of your first cell)\n" + HELPERS : RULES
+## Before every cell — quick check
+- Is K defined and K.ajanBaslat a function? If not, paste the full Cell helpers block above first.
+- Does the request have 2 or more independent, substantial deliverables, or would doing it yourself read many files or generate much output? If yes, do a short shared recon, then call K.ajanBaslat in ONE cell for those parts. Do not read everything and write everything yourself.
+- If K.sh returned calisiyor: true, keep id and call K.bekle later after independent work.`;
+
+const SYSTEM_TEXT = RULES;
 
 export default Plugin.define({
   id: "hucre",
