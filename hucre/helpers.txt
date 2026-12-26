@@ -1,0 +1,94 @@
+// ── Hücre yardımcıları — oturumun ilk hücrede bir kez çalıştır ──
+const K = {
+ajanKok: "/tmp/opencode/isler/ajanlar",
+q: (s) => "'" + String(s).replace(/'/g, "'\\''") + "'",
+kirp: (s, n = 1200) => { s = String(s ?? ""); if (s.length <= n) return s; const y = Math.max(0, (n - 40) >> 1); return s.slice(0, y) + `\n…[${s.length - 2 * y} karakter atlandı]…\n` + s.slice(-y); },
+sh: async function (cmd, { ad = "", filtre = "", satir = 40, n = 1200, workdir = "", bgSn = 3 } = {}) {
+  if (bgSn > 0) {
+    const id = await K.bg(workdir ? `cd ${K.q(workdir)} && ( ${cmd} )` : cmd, ad || "sh");
+    const b = await K.bekle(id, { sn: bgSn, n, filtre, satir });
+    return b.kod === null ? { ...b, id, calisiyor: true } : b;
+  }
+  const log = `/tmp/opencode/isler/log/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}.log`;
+  const q = K.q; let s;
+  if (filtre) s = `mkdir -p ${q("/tmp/opencode/isler/log")}; ( ${cmd} ) > ${q(log)} 2>&1; r=$?; o=$(grep -E -- ${q(filtre)} ${q(log)} | tail -n ${satir}); if [ -n "$o" ]; then printf '%s\\n' "$o"; elif [ "$r" -ne 0 ]; then echo "(filtreye uyan satır yok; son 8 satır)"; tail -n 8 ${q(log)}; fi; exit $r`;
+  else { const y = Math.max(100, Math.floor((n - 140) / 2)); s = `mkdir -p ${q("/tmp/opencode/isler/log")}; ( ${cmd} ) > ${q(log)} 2>&1; r=$?; if [ $(wc -c < ${q(log)}) -le ${n} ]; then cat ${q(log)}; else head -c ${y} ${q(log)}; printf '\\n…[tam log: %s]…\\n' ${q(log)}; tail -c ${y} ${q(log)}; fi; exit $r`; }
+  const r = await tools.shell(workdir ? { command: s, workdir } : { command: s });
+  return { kod: r.exitCode, cikti: K.kirp(r.output, n), log };
+},
+async yama(path, ds) {
+    const asil = await Bun.file(path).text(); let m = asil; const satirlar = [];
+    for (let i = 0; i < ds.length; i++) {
+      const d = Array.isArray(ds[i]) ? { eski: ds[i][0], yeni: ds[i][1] } : ds[i]; const { eski, yeni, hepsi = false } = d;
+      const p = eski ? m.split(eski) : [m]; if (p.length === 1) return { ok: false, hata: `${i + 1}. değişim bulunamadı` };
+      if (p.length > 2 && !hepsi) return { ok: false, hata: `${i + 1}. değişim ${p.length - 1} kez geçiyor` };
+      satirlar.push(m.slice(0, m.indexOf(eski)).split("\n").length); m = p.join(yeni);
+    }
+    if (m !== asil) await Bun.write(path, m);
+    return { ok: true, degisen: ds.length, satirlar, yazildi: m !== asil };
+  },
+async bg(cmd, ad = "") {
+    const id = `${ad.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 16)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`; const f = `/tmp/opencode/isler/${id}`; const q = K.q;
+    const ic = `echo $$ > ${q(f + ".pid")}; ( ${cmd} )`;
+    const sup = `mkdir -p /tmp/opencode/isler; setsid -w bash -c ${q(ic)} > ${q(f + ".log")} 2>&1 < /dev/null & c=$!; wait $c; echo $? > ${q(f + ".rc.tmp")} && mv ${q(f + ".rc.tmp")} ${q(f + ".rc")}`;
+    await tools.shell({ command: `setsid bash -c ${q(sup)} < /dev/null > /dev/null 2>&1 & echo $!` });
+    return id;
+  },
+async durum(id) { return (await tools.shell({ command: `f=/tmp/opencode/isler/${id}; if [ -f "$f.rc" ]; then echo "RC=$(cat "$f.rc")"; elif [ -f "$f.pid" ] && kill -0 "$(cat "$f.pid")" 2>/dev/null; then echo CALISIYOR; else echo OLU; fi` })).output.trim(); },
+async iptal(id) { return (await tools.shell({ command: `f=/tmp/opencode/isler/${id}; p=$(cat "$f.pid" 2>/dev/null); [ -n "$p" ] && kill -TERM -- -$p 2>/dev/null; for i in $(seq 1 20); do [ -f "$f.rc" ] && break; sleep 0.1; done; [ -f "$f.rc" ] || kill -KILL -- -$p 2>/dev/null; cat "$f.rc" 2>/dev/null || echo yok` })).output.trim(); },
+bekle: async function (id, { sn = 60, kes = false, n = 1200, filtre = "", satir = 20 } = {}) {
+  const q = K.q, f = `/tmp/opencode/isler/${id}`, log = f + ".log";
+  const r = await tools.shell({ command: `for i in $(seq 1 ${Math.max(1, Math.ceil(sn * 20))}); do [ -f ${q(f + ".rc")} ] && { cat ${q(f + ".rc")}; exit 0; }; sleep 0.05; done; exit 124` });
+  if (r.exitCode !== 0) { if (kes) await K.iptal(id); return { kod: null, zamanAsimi: true, durum: await K.durum(id), log }; }
+  let cmd;
+  if (filtre) cmd = `o=$(grep -E -- ${q(filtre)} ${q(log)} | tail -n ${satir}); if [ -n "$o" ]; then printf '%s\\n' "$o"; else r=$(cat ${q(f + ".rc")} 2>/dev/null || echo 0); if [ "$r" -ne 0 ]; then echo "(filtreye uyan satır yok; son 8 satır)"; tail -n 8 ${q(log)}; fi; fi`;
+  else { const y = Math.max(100, Math.floor((n - 140) / 2)); cmd = `if [ $(wc -c < ${q(log)}) -le ${n} ]; then cat ${q(log)}; else head -c ${y} ${q(log)}; printf '\\n…[tam log: %s]…\\n' ${q(log)}; tail -c ${y} ${q(log)}; fi`; }
+  return { kod: Number(r.output.trim()), cikti: K.kirp((await tools.shell({ command: cmd })).output, n), log };
+},
+ajanBaslat: async function (isler) {
+  const zaman = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
+  const q = K.q;
+  const kayitlar = isler.map((x, i) => {
+    const ad = String(x.ad || "ajan" + (i + 1)).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 24);
+    const klasor = x.klasor || `${K.ajanKok}/${ad}-${zaman}-${i}`;
+    return { ad, gorev: x.gorev, klasor, sonuc: klasor + "/sonuc.json", tamam: klasor + "/tamam.md", ajan: x.ajan, model: x.model };
+  });
+  if (kayitlar.length) await tools.shell({ command: "mkdir -p " + kayitlar.map((x) => q(x.klasor)).join(" ") });
+  const sonuc = await Promise.allSettled(kayitlar.map((x) => {
+    const prompt = x.gorev + `\n\nHer durumda, hata olsa bile ${x.klasor}/sonuc.json dosyasına {"ok":true,"ozet":"kısa özet","dosyalar":["yol"]} biçiminde JSON yaz (başarısızsa "ok":false); ardından ${x.klasor}/tamam.md oluştur. ${x.klasor} dışına yazma. Son cevabın en fazla 5 satır olsun; ayrıntıyı dosyaya yaz.`;
+    const arg = { agent: x.ajan || "general", description: x.ad, prompt };
+    if (x.model) arg.model = x.model;
+    return tools.subagent(arg);
+  }));
+  return kayitlar.map((x, i) => {
+    const r = sonuc[i];
+    const temel = { ad: x.ad, klasor: x.klasor, sonuc: x.sonuc, tamam: x.tamam };
+    if (r.status === "fulfilled") return { ...temel, oturum: r.value.sessionID };
+    return { ...temel, hata: String(r.reason?.message || r.reason).slice(0, 200) };
+  });
+},
+ajanBekle: async function (isler, { sn = 90 } = {}) {
+  const bas = Date.now();
+  const q = K.q;
+  const kayitlar = (isler || []).map((x) => typeof x === "string" ? { ad: x, tamam: x, sonuc: null } : x);
+  const hedef = kayitlar.filter((x) => x && x.tamam && !x.hata);
+  if (hedef.length) {
+    const n = Math.max(1, Math.ceil(sn * 5));
+    await tools.shell({ command: `for i in $(seq 1 ${n}); do n=0; for f in ${hedef.map((x) => q(x.tamam)).join(" ")}; do [ -e "$f" ] && n=$((n+1)); done; [ "$n" -eq ${hedef.length} ] && { echo hepsi; exit 0; }; sleep 0.2; done; echo zamanAsimi` });
+  }
+  const bitti = [], eksik = [];
+  for (const x of kayitlar) {
+    const tamamVar = x && x.tamam ? await Bun.file(x.tamam).exists() : false;
+    if (!tamamVar) {
+      eksik.push({ ad: x?.ad ?? "?", klasor: x?.klasor ?? null, oturum: x?.oturum ?? null, sonucVar: x?.sonuc ? await Bun.file(x.sonuc).exists() : false, ...(x?.hata ? { hata: x.hata } : {}) });
+      continue;
+    }
+    let veri = null, hata = null;
+    if (x.sonuc) { try { veri = JSON.parse(await Bun.file(x.sonuc).text()); } catch { hata = "sonuc.json okunamadı ya da geçersiz"; } }
+    else hata = "sonuc.json yolu yok";
+    bitti.push({ ad: x.ad ?? "?", ok: veri?.ok ?? null, ozet: K.kirp(String(veri?.ozet ?? ""), 300), dosyalar: Array.isArray(veri?.dosyalar) ? veri.dosyalar.slice(0, 8) : [], ...(hata ? { hata } : {}) });
+  }
+  const hepsi = eksik.length === 0;
+  return { durum: hepsi ? "hepsi" : "zamanAsimi", sn, gecenMs: Date.now() - bas, bitti, eksik: eksik.map((x) => ({ ...x })) };
+}
+};
