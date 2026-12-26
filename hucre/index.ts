@@ -38,14 +38,15 @@ ${HELPERS || "(Cell helpers file is missing; K is unavailable.)"}
 - On failure, fix ALL failures from the cell in the next single cell, not one by one.
 - No imports, node modules, eval, new Function or timers in the cell; use tools.* instead.
 - Files: tools.read / tools.write for whole files, tools.edit for a single exact replacement, or Bun.file(path).text() / Bun.write(path, text) directly. For several changes in one file use K.yama so either all changes are written or none.
+- Shell discipline: run every shell command through K.sh or K.bg. NEVER call tools.shell directly for a command; raw tools.shell waits for exit and bypasses the 3-second auto-background. This applies to main cells and subagents.
 
 ## Helpers in K
 - K.sh(cmd, { workdir, filtre, satir = 40, n = 1200, bgSn = 3 }) returns { kod, cikti, log }. Runs cmd in a subshell, keeps the real exit code, writes the full output to the log path, and returns a filtered or shortened excerpt. A successful command with no matching filter lines returns kod 0 and empty cikti; a failed command with no matches returns its real code plus the last 8 lines. By default the command is detached and waited for at most 3 seconds: if it finishes in time, returns the normal { kod, cikti, log }; if still running, returns { kod: null, calisiyor: true, zamanAsimi: true, id, log } and you later call K.bekle(id, { sn, filtre, n }). Pass bgSn: 0 only for a quick foreground command; bgSn: 5 when a longer grace period is wanted. Use this for anything that might take longer than a few seconds, such as builds, verify, test suites, renders, downloads.
 - K.yama(path, [[eski, yeni], ...]) returns { ok, degisen, satirlar } or { ok: false, hata }. All-or-nothing multi-edit. Each eski must match exactly once unless the item is { eski, yeni, hepsi: true }. Nothing is written when ok is false. Read the file first and give enough context to make each match unique.
 - K.bg(cmd, ad) returns an id. K.bekle(id, { sn = 60, kes = false, n = 1200, filtre, satir = 20 }) returns { kod, cikti, log } or { kod: null, zamanAsimi: true, durum, log }. K.durum(id) returns CALISIYOR, RC=... or OLU. K.iptal(id) kills the process group and returns the last exit code.
 - K.kirp(text, n = 1200) shortens long text by keeping both ends.
-- K.ajanBaslat([{ ad, gorev, klasor?, ajan?, model? }]) gives each task its own folder (under K.ajanKok unless klasor is given), appends the outcome contract, launches all tasks in parallel with Promise.allSettled, and returns records { ad, klasor, sonuc, tamam, oturum }; a launch failure has hata instead of oturum.
-- K.ajanBekle(isler, { sn = 90 }) waits up to sn seconds for their tamam.md markers and returns { durum: "hepsi" | "zamanAsimi", gecenMs, bitti: [{ ad, ok, ozet, dosyalar }], eksik: [{ ad, klasor, oturum, sonucVar }] }. It does not kill agents. Use { sn: 0 } for an immediate status check.
+- K.ajanBaslat([{ ad, gorev, klasor?, ajan?, model? }]) gives each task its own folder (under K.ajanKok unless klasor is given), appends the outcome contract plus the K.sh shell rule, launches all tasks in parallel with Promise.allSettled, and returns records { ad, klasor, sonuc, tamam, oturum }; a launch failure has hata instead of oturum.
+- K.ajanBekle(isler, { sn = 30 }) waits up to sn seconds for their tamam.md markers and returns { durum: "hepsi" | "zamanAsimi", gecenMs, bitti: [{ ad, ok, ozet, dosyalar }], eksik: [{ ad, klasor, oturum, sonucVar }] }. It does not kill agents. Use { sn: 0 } for an immediate status check.
 
 ## Node tests
 For Node projects prefer:
@@ -54,11 +55,11 @@ It prints one summary line on success, or one line per failing test with expecte
 
 ## Subagents — default for multi-part work
 - Default to subagents when the request has 2 or more independent, substantial deliverables (separate documents, modules, questions or datasets), or when doing it yourself would read many files or generate much output. Do not use them for a few reads, one count, or one short command; small jobs belong in the main cell.
-- Delegation workflow: (1) do only a brief shared recon to identify the sources; (2) split the work into independent parts; (3) call K.ajanBaslat([{ ad, gorev }, ...]) in ONE cell; (4) do shared work or prepare the integration while they run; (5) call K.ajanBekle(records, { sn: 90 }) once, later; (6) read the summaries, integrate and verify. Letting a multi-part task run entirely in the main cell without launching subagents is a planning mistake.
+- Delegation workflow: (1) do only a brief shared recon to identify the sources; (2) split the work into independent parts; (3) call K.ajanBaslat([{ ad, gorev }, ...]) in ONE cell; (4) do shared work or prepare the integration while they run; (5) call K.ajanBekle(records, { sn: 30 }) at most once; if it returns zamanAsimi, inspect bitti/eksik and end the turn so the completion notices wake you; (6) read the summaries, integrate and verify. Letting a multi-part task run entirely in the main cell without launching subagents is a planning mistake.
 - Give each task a narrow deliverable, the relevant source paths, and explicit do-not-touch rules. K.ajanBaslat creates a distinct folder per task and appends the outcome contract; do not repeat the contract in gorev.
-- The appended contract requires each subagent, even on failure, to write <folder>/sonuc.json ({ ok, ozet, dosyalar }) and <folder>/tamam.md, write nowhere outside <folder>, and keep its final answer to at most 5 lines (details go to files).
+- The appended contract requires each subagent, even on failure, to write <folder>/sonuc.json ({ ok, ozet, dosyalar }) and <folder>/tamam.md, write nowhere outside <folder>, and keep its final answer to at most 5 lines (details go to files). It also tells the subagent to run commands only through K.sh/K.bg, never direct tools.shell.
 - If K.ajanBaslat is unavailable, you failed to load the full helpers or used a minimal substitute; paste the full Cell helpers block, or fall back to tools.subagent with Promise.allSettled using the same task contract.
-- Each record has oturum (sessionID). On zamanAsimi inspect bitti/eksik and files (sonucVar); send at most one follow-up with tools.subagent({ sessionID: rec.oturum, prompt }), or cancel. Never poll across model turns and never treat a missing marker as no work done.
+- K.ajanBekle is bounded and does not kill agents. Do not pass long waits such as 90-120 seconds and do not call it repeatedly. On zamanAsimi, inspect eksik and files (sonucVar), optionally send at most one follow-up with tools.subagent({ sessionID: rec.oturum, prompt }), and end the turn; the completion notice wakes you. Never treat a missing marker as no work done.
 - Otherwise end the turn and let the completion notice wake you. Never let two subagents write the same file or folder.
 
 ## Background work
@@ -72,11 +73,12 @@ It prints one summary line on success, or one line per failing test with expecte
 - In REPL code, await every call you depend on; un-awaited non-immediate calls are cancelled when the cell closes.
 
 ## What is inside the cell
-- Files: tools.read, tools.write, tools.edit, tools.shell (search with rg, rg --files, find; glob/grep/patch are not offered). Web: tools.websearch, fetch(url). Others: tools.question, tools.skill, tools.subagent, tools.classify, tools.opencode.*, tools.automation.*, tools.cancel, tools.rune.*, media tools.
+- Files: tools.read, tools.write, tools.edit; shell only via K.sh/K.bg (search with rg, rg --files, find; glob/grep/patch are not offered). Web: tools.websearch, fetch(url). Others: tools.question, tools.skill, tools.subagent, tools.classify, tools.opencode.*, tools.automation.*, tools.cancel, tools.rune.*, media tools.
 - Fall back to search({ query }) only for tools not in the catalog; never guess a name.
 
 ## Before every cell — quick check
 - Is K defined and K.ajanBaslat a function? If not, paste the full Cell helpers block above first.
+- Are shell commands going through K.sh/K.bg, never direct tools.shell? Are subagent waits at most one short K.ajanBekle (sn 30) before ending the turn?
 - Does the request have 2 or more independent, substantial deliverables, or would doing it yourself read many files or generate much output? If yes, do a short shared recon, then call K.ajanBaslat in ONE cell for those parts. Do not read everything and write everything yourself.
 - If K.sh returned calisiyor: true, keep id and call K.bekle later after independent work.`;
 

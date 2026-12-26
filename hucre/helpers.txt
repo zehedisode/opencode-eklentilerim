@@ -55,8 +55,9 @@ ajanBaslat: async function (isler) {
   });
   if (kayitlar.length) await tools.shell({ command: "mkdir -p " + kayitlar.map((x) => q(x.klasor)).join(" ") });
   const sonuc = await Promise.allSettled(kayitlar.map((x) => {
-    const prompt = x.gorev + `\n\nHer durumda, hata olsa bile ${x.klasor}/sonuc.json dosyasına {"ok":true,"ozet":"kısa özet","dosyalar":["yol"]} biçiminde JSON yaz (başarısızsa "ok":false); ardından ${x.klasor}/tamam.md oluştur. ${x.klasor} dışına yazma. Son cevabın en fazla 5 satır olsun; ayrıntıyı dosyaya yaz.`;
-    const arg = { agent: x.ajan || "general", description: x.ad, prompt };
+    const ust = "ZORUNLU ÇALIŞMA KURALI: İlk hücrede 'Cell helpers' bloğunu yapıştır; tüm kabuk komutlarını yalnızca K.sh (bilinen uzun işlerde K.bg) ile çalıştır; tools.shell'i doğrudan çağırma.\n\n";
+    const alt = `\n\nHer durumda, hata olsa bile ${x.klasor}/sonuc.json dosyasına {"ok":true,"ozet":"kısa özet","dosyalar":["yol"]} biçiminde JSON yaz (başarısızsa "ok":false); ardından ${x.klasor}/tamam.md oluştur. ${x.klasor} dışına yazma. Son cevabın en fazla 5 satır olsun; ayrıntıyı dosyaya yaz. Kabuk komutlarını yalnızca K.sh (bilinen uzun işlerde K.bg) ile çalıştır; tools.shell'i doğrudan çağırma. K.sh 3 sn'den uzun süren komutu arka plana alır.`;
+    const arg = { agent: x.ajan || "general", description: x.ad, prompt: ust + x.gorev + alt };
     if (x.model) arg.model = x.model;
     return tools.subagent(arg);
   }));
@@ -67,7 +68,7 @@ ajanBaslat: async function (isler) {
     return { ...temel, hata: String(r.reason?.message || r.reason).slice(0, 200) };
   });
 },
-ajanBekle: async function (isler, { sn = 90 } = {}) {
+ajanBekle: async function (isler, { sn = 30 } = {}) {
   const bas = Date.now();
   const q = K.q;
   const kayitlar = (isler || []).map((x) => typeof x === "string" ? { ad: x, tamam: x, sonuc: null } : x);
